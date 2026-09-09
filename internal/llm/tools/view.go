@@ -58,8 +58,9 @@ LIMITATIONS:
 - Maximum file size is 250KB
 - Default reading limit is 2000 lines
 - Lines longer than 2000 characters are truncated
-- Cannot display binary files or images
-- Images can be identified but not displayed
+- Cannot display binary image files (JPEG, PNG, GIF, BMP, WebP)
+- SVG files are displayed as text
+- Binary images show metadata (type, size) only
 
 TIPS:
 - Use with Glob tool to first find files you want to view
@@ -163,9 +164,27 @@ func (v *viewTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 
 	// Check if it's an image file
 	isImage, imageType := isImageFile(filePath)
-	// TODO: handle images
 	if isImage {
-		return NewTextErrorResponse(fmt.Sprintf("This is an image file of type: %s\nUse a different tool to process images", imageType)), nil
+		if imageType == "SVG" {
+			content, _, err := readTextFile(filePath, 0, DefaultReadLimit)
+			if err != nil {
+				return ToolResponse{}, fmt.Errorf("error reading SVG file: %w", err)
+			}
+			notifyLspOpenFile(ctx, filePath, v.lspClients)
+			output := "<file>\n"
+			output += addLineNumbers(content, 1)
+			output += "\n</file>\n"
+			return WithResponseMetadata(
+				NewTextResponse(output),
+				ViewResponseMetadata{
+					FilePath: filePath,
+					Content:  content,
+				},
+			), nil
+		}
+		imgInfo := fmt.Sprintf("Image file: %s\nType: %s\nSize: %s",
+			filepath.Base(filePath), imageType, formatFileSize(fileInfo.Size()))
+		return NewTextResponse(imgInfo), nil
 	}
 
 	// Read the file content
@@ -311,4 +330,17 @@ func (s *LineScanner) Text() string {
 
 func (s *LineScanner) Err() error {
 	return s.scanner.Err()
+}
+
+func formatFileSize(bytes int64) string {
+	const unit = 1024
+	if bytes < unit {
+		return fmt.Sprintf("%d B", bytes)
+	}
+	div, exp := int64(unit), 0
+	for n := bytes / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
 }
